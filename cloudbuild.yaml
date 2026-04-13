@@ -1,0 +1,62 @@
+# cloudbuild.yaml — CI/CD for A2UI + Vertex AI on Cloud Run
+# Usage: gcloud builds submit --config=cloudbuild.yaml .
+
+substitutions:
+  _SERVICE_NAME: a2ui-vertex-agent
+  _REGION: us-central1
+  _VERTEX_LOCATION: us-central1
+  _VERTEX_MODEL: gemini-2.0-flash-001
+  _REPO: a2ui
+  _IMAGE: us-central1-docker.pkg.dev/$PROJECT_ID/a2ui/a2ui-vertex-agent
+
+steps:
+  # ── Step 1: Build image ─────────────────────────────────────────────────────
+  - name: gcr.io/cloud-builders/docker
+    id: build
+    args:
+      - build
+      - --platform=linux/amd64
+      - --cache-from=$_IMAGE:latest
+      - -t
+      - $_IMAGE:$COMMIT_SHA
+      - -t
+      - $_IMAGE:latest
+      - .
+
+  # ── Step 2: Push image ──────────────────────────────────────────────────────
+  - name: gcr.io/cloud-builders/docker
+    id: push
+    args: [push, --all-tags, $_IMAGE]
+    waitFor: [build]
+
+  # ── Step 3: Deploy to Cloud Run ─────────────────────────────────────────────
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - $_SERVICE_NAME
+      - --image=$_IMAGE:$COMMIT_SHA
+      - --platform=managed
+      - --region=$_REGION
+      - --port=8080
+      - --allow-unauthenticated
+      - --min-instances=0
+      - --max-instances=10
+      - --cpu=1
+      - --memory=512Mi
+      - --timeout=120s
+      - --set-env-vars=GOOGLE_CLOUD_PROJECT=$PROJECT_ID,VERTEX_LOCATION=$_VERTEX_LOCATION,VERTEX_MODEL=$_VERTEX_MODEL
+      - --quiet
+    waitFor: [push]
+
+images:
+  - $_IMAGE:$COMMIT_SHA
+  - $_IMAGE:latest
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 1800s
